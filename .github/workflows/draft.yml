@@ -1,0 +1,31 @@
+name: draft
+on:
+  push:
+    paths: ['jobs/*/topic.json']
+  workflow_dispatch:
+    inputs:
+      job:
+        description: job folder under jobs/
+        required: true
+permissions:
+  contents: write
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: find job dir
+        id: j
+        run: |
+          if [ -n "${{ github.event.inputs.job }}" ]; then echo "dir=jobs/${{ github.event.inputs.job }}" >> $GITHUB_OUTPUT; else echo "dir=$(git diff --name-only HEAD~1 HEAD -- 'jobs/*/topic.json' | head -1 | xargs dirname)" >> $GITHUB_OUTPUT; fi
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - name: draft (Gemini + SambaNova)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: python pipeline/draft2.py "${{ steps.j.outputs.dir }}"
+      - name: commit drafts
+        run: |
+          git config user.name tpl-bot; git config user.email bot@users.noreply.github.com
+          git add jobs; git commit -m "drafts for ${{ steps.j.outputs.dir }}" || echo none; git push
