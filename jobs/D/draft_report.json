@@ -56,11 +56,12 @@
   "gemini-3.6-flash: HTTP Error 503: Service Unavailable",
   "gemini-3.5-flash: HTTP Error 503: Service Unavailable"
  ],
+ "gemini_model_used": "gemini-3.5-flash-lite",
  "sambanova_models_available": [
   "GLM-5.3",
   "MiniMax-M3.1-Flash",
   "gemma-4-31B-it",
   "gpt-oss-120b"
  ],
- "sambanova_error": "HTTP 429"
+ "sambanova_error": "The read operation timed out"
 }
