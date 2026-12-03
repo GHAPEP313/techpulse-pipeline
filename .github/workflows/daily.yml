@@ -1,0 +1,44 @@
+name: daily
+on:
+  schedule:
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+    inputs:
+      job:
+        description: 'job folder name under jobs/'
+        default: 'sample'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core libraqm0
+      - run: pip install -r requirements.txt
+      - name: scan trends
+        run: python pipeline/scan.py
+      - name: draft (skipped without LLM_API_KEY)
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json,os
+          t=json.load(open('out/trends.json')) if os.path.exists('out/trends.json') else []
+          open('out/first_link.txt','w').write(t[0]['link'] if t else '')
+          PY
+          [ -s out/first_link.txt ] && python pipeline/draft.py "$(cat out/first_link.txt)" || true
+      - name: render job (approved jobs only)
+        run: |
+          JOB=jobs/${{ github.event.inputs.job || 'sample' }}
+          grep -q '"status": "approved"' $JOB/script.json || { echo "job not approved, skip render"; exit 0; }
+          V=""; [ -f $JOB/voice.wav ] && V=$JOB/voice.wav
+          D=out/$(basename $JOB)
+          python pipeline/render.py $JOB $V
+          ls -la $D
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: out/
