@@ -1,7 +1,7 @@
 """Two-model script drafting. Reads jobs/<dir>/topic.json {title, sources:[url,...]}.
 Gemini (free tier) writes draft A; SambaNova (if its key works) writes draft B. Both are DRAFTS for the human fact-check gate.
 Keys come only from env (GitHub Actions secrets). Nothing is rendered or published here."""
-import json, os, sys, re, urllib.request, urllib.error
+import json, os, sys, re, time, urllib.request, urllib.error
 d = sys.argv[1]
 topic = json.load(open(os.path.join(d, 'topic.json')))
 def fetch(u):
@@ -32,7 +32,7 @@ if gk:
         out['gemini_models_available'] = names
         order = [n for n in names if re.fullmatch(r'gemini-[\d.]+-flash', n)] + [n for n in names if re.fullmatch(r'gemini-[\d.]+-flash-lite', n)]
         order.sort(key=lambda n: (-float(re.search(r'gemini-([\d.]+)', n).group(1)), 'lite' in n))
-        for n in order[:4]:
+        for n in order[:9]:
             try:
                 body = json.dumps({'contents': [{'parts': [{'text': prompt}]}], 'generationConfig': {'responseMimeType': 'application/json'}}).encode()
                 r = json.load(urllib.request.urlopen(urllib.request.Request(f'https://generativelanguage.googleapis.com/v1beta/models/{n}:generateContent', body, {**h, 'Content-Type': 'application/json'}), timeout=120))
@@ -50,11 +50,21 @@ if sk:
         ms = json.load(urllib.request.urlopen(urllib.request.Request(base + '/models', headers={'Authorization': 'Bearer ' + sk}), timeout=30))
         ids = [m['id'] for m in ms.get('data', [])]
         out['sambanova_models_available'] = ids
-        pick = os.environ.get('LLM_MODEL') or next((i for i in ids if 'deepseek' in i.lower()), ids[0])
-        body = json.dumps({'model': pick, 'messages': [{'role': 'user', 'content': prompt}]}).encode()
-        r = json.load(urllib.request.urlopen(urllib.request.Request(base + '/chat/completions', body, {'Authorization': 'Bearer ' + sk, 'Content-Type': 'application/json'}), timeout=180))
-        out['sambanova_model_used'] = pick
-        open(os.path.join(d, 'draft_sambanova.json'), 'w').write(r['choices'][0]['message']['content'])
+        prefs = [i for i in ['gpt-oss-120b', 'GLM-5.3', 'MiniMax-M3.1-Flash'] if i in ids] + [i for i in ids if i not in ('gpt-oss-120b', 'GLM-5.3', 'MiniMax-M3.1-Flash')]
+        for pick in prefs:
+            ok = False
+            for attempt in range(3):
+                try:
+                    body = json.dumps({'model': pick, 'messages': [{'role': 'user', 'content': prompt}]}).encode()
+                    r = json.load(urllib.request.urlopen(urllib.request.Request(base + '/chat/completions', body, {'Authorization': 'Bearer ' + sk, 'Content-Type': 'application/json'}), timeout=180))
+                    out['sambanova_model_used'] = pick
+                    open(os.path.join(d, 'draft_sambanova.json'), 'w').write(r['choices'][0]['message']['content'])
+                    ok = True; break
+                except urllib.error.HTTPError as e:
+                    out.setdefault('sambanova_errors', []).append(f'{pick}: HTTP {e.code}')
+                    if e.code in (429, 503): time.sleep(20)
+                    else: break
+            if ok: break
     except urllib.error.HTTPError as e: out['sambanova_error'] = f'HTTP {e.code}'
     except Exception as e: out['sambanova_error'] = str(e)
 else: out['sambanova'] = 'no key'
